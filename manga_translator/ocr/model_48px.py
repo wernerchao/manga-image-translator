@@ -69,7 +69,13 @@ class Model48pxOCR(OfflineOCR):
         max_chunk_size = 16
         threshold = 0.2 if config.prob is None else config.prob
 
-        quadrilaterals = list(self._generate_text_direction(textlines))
+        # Lines the caller added next to another one (`continues`) must not change how the
+        # rest is read: they take that line's direction and join the batches at the end.
+        added = [t for t in textlines if getattr(t, 'continues', None) is not None]
+        quadrilaterals = list(self._generate_text_direction([t for t in textlines if getattr(t, 'continues', None) is None]))
+        directions = {id(q): d for q, d in quadrilaterals}
+        first_added = len(quadrilaterals)
+        quadrilaterals += [(t, directions.get(id(t.continues), t.direction)) for t in added]
         region_imgs = [q.get_transformed_region(image, d, text_height) for q, d in quadrilaterals]
         out_regions = []
 
@@ -79,8 +85,17 @@ class Model48pxOCR(OfflineOCR):
             perm = sorted(range(len(region_imgs)), key = lambda x: region_imgs[x].shape[1])
             is_quadrilaterals = True
 
+        batches = list(chunks([i for i in perm if i < first_added], max_chunk_size))
+        rest = [i for i in perm if i >= first_added]
+        if batches:
+            # The last batch is the widest, so what fits in it leaves its padding as it is.
+            widest = region_imgs[batches[-1][-1]].shape[1]
+            batches[-1] = list(batches[-1]) + [i for i in rest if region_imgs[i].shape[1] <= widest]
+            rest = [i for i in rest if region_imgs[i].shape[1] > widest]
+        batches += chunks(rest, max_chunk_size)
+
         ix = 0
-        for indices in chunks(perm, max_chunk_size):
+        for indices in batches:
             N = len(indices)
             widths = [region_imgs[i].shape[1] for i in indices]
             max_width = 4 * (max(widths) + 7) // 4
