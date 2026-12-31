@@ -93,6 +93,21 @@ def apply_dictionary(text, dictionary):
             logger.info(f'Line {line_number}: Replaced "{original_text}" with "{text}" using pattern "{pattern.pattern}" and value "{value}"')
     return text
 
+def is_already_in(region, target_lang: str, page_text: str) -> bool:
+    """Whether a text is already in the target language, so that it needs no translation.
+
+    The language check is poor at short texts in capitals, which most comics use: it takes
+    an English caption for French and the French "DE FOURMI." for English. So its answer
+    has to hold for the text in lower case too, or for the page as a whole."""
+    def matches(lang: str) -> bool:
+        return langcodes.tag_distance(lang, target_lang) == 0
+
+    return matches(region.source_lang) and (
+        matches(langid.classify(region.text.lower())[0])
+        or matches(langid.classify(page_text.lower())[0])
+    )
+
+
 class MangaTranslator:
     verbose: bool
     ignore_errors: bool
@@ -803,6 +818,7 @@ class MangaTranslator:
                                                      verbose=self.verbose)  
 
         new_text_regions = []
+        page_text = ' '.join(region.text for region in text_regions)
         for region in text_regions:
             # Remove leading spaces after pre-translation dictionary replacement                
             original_text = region.text  
@@ -892,14 +908,14 @@ class MangaTranslator:
             
             if len(region.text) < config.ocr.min_text_length \
                     or not is_valuable_text(region.text) \
-                    or (not config.translator.no_text_lang_skip and langcodes.tag_distance(region.source_lang, config.translator.target_lang) == 0):
+                    or (not config.translator.no_text_lang_skip and is_already_in(region, config.translator.target_lang, page_text)):
                 if region.text.strip():
                     logger.info(f'Filtered out: {region.text}')
                     if len(region.text) < config.ocr.min_text_length:
                         logger.info('Reason: Text length is less than the minimum required length.')
                     elif not is_valuable_text(region.text):
                         logger.info('Reason: Text is not considered valuable.')
-                    elif langcodes.tag_distance(region.source_lang, config.translator.target_lang) == 0:
+                    elif is_already_in(region, config.translator.target_lang, page_text):
                         logger.info('Reason: Text language matches the target language and no_text_lang_skip is False.')
             else:
                 if config.render.font_color_fg or config.render.font_color_bg:
